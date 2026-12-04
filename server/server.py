@@ -115,6 +115,7 @@ class Server(object):
         self._last_fid = (0, 0)
         self.signing_key = None
         self._use_signing = False
+        self._stall_reading = 0
 
         print('Socket', self._s)
         self.Run()
@@ -174,6 +175,10 @@ class Server(object):
             return (self._compound_error,
                     ErrorResponse.encode({'error_data' : bytes(1)}))
 
+        if os.path.basename(_f.path) == 'libsmb2_pr_549' and \
+           b'\xfeSMB' in pdu['data']:
+            print('libsmb2 PR 549: the WRITE at offset', pdu['offset'],
+                  'has another pdu spliced into its data')
         _len = os.pwrite(_f.fd, pdu['data'], pdu['offset'])
         return (Status.SUCCESS,
                 Write.encode(Direction.REPLY,
@@ -593,6 +598,18 @@ class Server(object):
                                           'volume_id': _st.st_dev}})
             else:
                 print('Can not handle Create context', ctx, 'yet')
+
+        #
+        # Error injection for libsmb2 PR 549:
+        # Once we have replied to the create for this name, stop reading
+        # from the socket for a while. A client that keeps writing fills
+        # the socket buffers and is left with a pdu that is only partly
+        # on the wire when its timeout fires. If it carries on and sends
+        # a new pdu from the start, that pdu lands in the middle of the
+        # one that was cut, which srv_write reports.
+        #
+        if pdu['path'].decode().split('/')[-1] == 'libsmb2_pr_549':
+            self._stall_reading = 10
 
         return (Status.SUCCESS,
                 Create.encode(Direction.REPLY,
@@ -1030,6 +1047,13 @@ class Server(object):
 
     def Run(self):
         while True:
+            if self._stall_reading:
+                print('Not reading from the socket for',
+                      self._stall_reading, 'seconds')
+                time.sleep(self._stall_reading)
+                self._stall_reading = 0
+                print('Reading from the socket again')
+
             #
             # Read the SPL and data from the socket
             #
