@@ -554,6 +554,8 @@ class Server(object):
             flags = flags | os.O_CREAT
         elif Disposition(pdu['create_disposition']) == Disposition.OVERWRITE:
             flags = flags | os.O_TRUNC
+        elif Disposition(pdu['create_disposition']) == Disposition.OVERWRITE_IF:
+            flags = flags | os.O_CREAT | os.O_TRUNC
         else:
             print('Create disposition', pdu['create_disposition'], 'not yet supported')
             self._compound_error = Status.INVALID_PARAMETER
